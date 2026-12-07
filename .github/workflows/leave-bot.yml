@@ -1,0 +1,24 @@
+name: leave-bot build
+
+on:
+  push:
+    paths:
+      - 'services/leave-bot/**'
+      - '.github/workflows/leave-bot.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/leave-bot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Compile and start the Spring context (no Ollama needed)
+        run: mvn -B -ntp verify

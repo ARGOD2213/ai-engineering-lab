@@ -1,0 +1,31 @@
+PRACTICE DATA - made-up leave rules for learning. These are NOT real SERP or AP government rules.
+
+LEAVE RULES FOR SERP PRACTICE OFFICE (version 2026)
+
+Rule L1 - Casual Leave (CL)
+- Every employee gets 12 days of casual leave per calendar year.
+- Maximum 4 days of casual leave can be taken at one stretch.
+- Unused casual leave lapses on 31 December. It cannot be carried forward.
+
+Rule L2 - Earned Leave (EL)
+- Every employee earns 15 days of earned leave per year.
+- 8 days are credited on 1 January and 7 days on 1 July.
+- Earned leave can be accumulated up to a maximum of 240 days.
+
+Rule L3 - Maternity Leave (ML)
+- Only female employees are eligible.
+- The employee must have completed at least 2 years of continuous service on the date the leave starts.
+- Maternity leave is allowed only if the employee has fewer than two living children.
+- Maternity leave is 150 days with full pay.
+- The application must reach the HR section at least 30 days before the leave start date.
+
+Rule L4 - Paternity Leave (PL)
+- Only male employees are eligible.
+- Paternity leave is 10 days with full pay.
+- It must be taken within 3 months of the child's birth.
+- It can be taken at most 2 times in the entire service.
+
+Rule L5 - Leave Without Pay (LWP)
+- Allowed only when the employee has no casual leave and no earned leave left.
+- Maximum 90 days of leave without pay in one calendar year.
+- Needs approval from the Project Director.

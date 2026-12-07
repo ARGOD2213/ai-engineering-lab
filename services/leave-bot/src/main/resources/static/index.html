@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leave Bot - practice</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Segoe UI, Arial, sans-serif; background: #f5f5f3; color: #222; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 20px; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: #666; font-size: 13px; margin-bottom: 16px; }
+  .panel { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; font-size: 14px; }
+  .controls label { color: #555; }
+  .controls input[type=text] { width: 160px; padding: 5px 8px; border: 1px solid #ccc; border-radius: 6px; }
+  .controls select { padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; }
+  #tempVal { font-weight: 600; display: inline-block; width: 28px; }
+  .samples button { margin: 4px 6px 4px 0; padding: 6px 10px; border: 1px solid #ccc; background: #fafafa; border-radius: 16px; cursor: pointer; font-size: 13px; }
+  .samples button:hover { background: #eee; }
+  #log { min-height: 200px; }
+  .msg { margin: 10px 0; padding: 10px 12px; border-radius: 10px; white-space: pre-wrap; line-height: 1.5; font-size: 14px; }
+  .user { background: #e8f0fe; border: 1px solid #c9dafc; }
+  .bot { background: #fff; border: 1px solid #ddd; }
+  .err { background: #fdecec; border: 1px solid #f5c2c2; color: #8a1f1f; }
+  .meta { font-size: 12px; color: #777; margin-top: 6px; }
+  #instr { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 8px; font-family: Consolas, monospace; font-size: 13px; line-height: 1.4; resize: vertical; }
+  button.small { padding: 4px 10px; border: 1px solid #ccc; background: #fafafa; border-radius: 6px; cursor: pointer; font-size: 12px; margin-left: 4px; }
+  .mem { font-size: 13px; line-height: 1.5; }
+  .memEmpty { color: #888; }
+  .memRow { padding: 5px 8px; border-radius: 6px; margin: 4px 0; white-space: pre-wrap; }
+  .memUser { background: #e8f0fe; }
+  .memAssistant { background: #e7f6ec; }
+  .memRole { font-weight: 600; font-size: 11px; text-transform: uppercase; color: #555; margin-right: 6px; }
+  .ask { display: flex; gap: 8px; }
+  .ask input { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 8px; font-size: 14px; }
+  .ask button { padding: 10px 18px; border: 0; border-radius: 8px; background: #1f4fbf; color: #fff; cursor: pointer; font-size: 14px; }
+  .ask button:disabled { background: #999; cursor: default; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Leave Bot (practice)</h1>
+  <div class="sub">Spring AI + Ollama on your laptop. Documents: <span id="docs">loading...</span></div>
+
+  <div class="panel controls">
+    <span><label>Model</label> <input type="text" id="model"></span>
+    <span><label>Temperature</label> <input type="range" id="temp" min="0" max="1.5" step="0.1" value="0.7"> <span id="tempVal">0.7</span></span>
+    <span><label><input type="checkbox" id="useDocs"> Use leave documents</label></span>
+    <span><label><input type="checkbox" id="remember"> Remember conversation</label></span>
+    <span><button class="small" id="newChat">New chat</button></span>
+    <span><label>Ask</label>
+      <select id="repeat"><option value="1">1 time</option><option value="3">3 times</option><option value="5">5 times</option></select>
+    </span>
+  </div>
+
+  <div class="panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:14px;">
+      <label for="instr" style="color:#555;">Instructions (system prompt) - rules are added below this when documents are ON</label>
+      <span>
+        <button class="small" id="resetInstr">Default</button>
+        <button class="small" id="stepInstr">Step-by-step</button>
+      </span>
+    </div>
+    <textarea id="instr" rows="6"></textarea>
+  </div>
+
+  <div class="panel samples">
+    <button data-q="I am a female employee with 1 year of service and 1 child. Am I eligible for maternity leave? How many days?">Maternity (1 yr service)</button>
+    <button data-q="I am a female employee with 3 years of service and no children. Am I eligible for maternity leave? How many days?">Maternity (3 yrs service)</button>
+    <button data-q="How many casual leaves do I get per year, and can I carry them forward?">Casual leave</button>
+    <button data-q="What happens if I come late to office 6 times in a month?">Late coming</button>
+    <button data-q="What is the total number of leave days per year across all leave types?">Total leave (vague)</button>
+    <button data-q="How many leave days does every employee get per year? Count only leave that every employee gets, not maternity, paternity or leave without pay.">Total leave (clear)</button>
+    <button data-q="What is the canteen lunch timing?">Not in documents</button>
+    <button data-q="How many more months of service do I need?">Follow-up: more months?</button>
+    <button data-q="And after that, how many days will I get?">Follow-up: how many days?</button>
+  </div>
+
+  <div class="panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; font-size:14px; margin-bottom:6px;">
+      <span style="color:#555;">Memory for this tab (session <b id="sid">-</b>)</span>
+      <span style="color:#777; font-size:12px;" id="memCount">0 messages</span>
+    </div>
+    <div id="memory" class="mem"><span class="memEmpty">Nothing remembered yet. Tick "Remember conversation" and ask something.</span></div>
+  </div>
+
+  <div class="panel" id="log"></div>
+
+  <div class="ask">
+    <input type="text" id="q" placeholder="Ask about leave rules...">
+    <button id="send">Send</button>
+  </div>
+</div>
+
+<script>
+const log = document.getElementById('log');
+const qBox = document.getElementById('q');
+const sendBtn = document.getElementById('send');
+const temp = document.getElementById('temp');
+const tempVal = document.getElementById('tempVal');
+
+temp.addEventListener('input', () => { tempVal.textContent = Number(temp.value).toFixed(1); });
+
+const instr = document.getElementById('instr');
+let defaultInstructions = '';
+const stepByStep = [
+  'You are an HR assistant for employees of SERP, Andhra Pradesh.',
+  'Use ONLY the rules given below.',
+  'Step 1: Write the rule number and list every condition in that rule.',
+  'Step 2: Check each condition against the employee details one by one. Write PASS or FAIL for each.',
+  'Step 3: Only after Step 2, give the final answer: Eligible or Not eligible, and the number of days.',
+  'If the rules do not answer the question, reply exactly: Please contact HR.'
+].join('\n');
+
+fetch('/api/config').then(r => r.json()).then(cfg => {
+  document.getElementById('model').value = cfg.defaultModel;
+  document.getElementById('docs').textContent = cfg.documents.join(', ');
+  defaultInstructions = cfg.defaultInstructions;
+  instr.value = defaultInstructions;
+}).catch(() => { document.getElementById('docs').textContent = 'could not load /api/config'; });
+
+document.getElementById('resetInstr').addEventListener('click', () => { instr.value = defaultInstructions; });
+document.getElementById('stepInstr').addEventListener('click', () => { instr.value = stepByStep; });
+
+function promptLabel() {
+  const v = instr.value.trim();
+  if (v === defaultInstructions.trim()) return 'default prompt';
+  if (v === stepByStep.trim()) return 'step-by-step prompt';
+  return v ? 'custom prompt' : 'empty prompt (server default)';
+}
+
+function add(cls, text, meta) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + cls;
+  div.textContent = text;
+  if (meta) {
+    const m = document.createElement('div');
+    m.className = 'meta';
+    m.textContent = meta;
+    div.appendChild(m);
+  }
+  log.appendChild(div);
+  div.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  return div;
+}
+
+async function ask(question) {
+  if (!question.trim()) return;
+  const repeat = Number(document.getElementById('repeat').value);
+  const body = {
+    question: question,
+    temperature: Number(temp.value),
+    useDocs: document.getElementById('useDocs').checked,
+    model: document.getElementById('model').value,
+    instructions: instr.value,
+    remember: document.getElementById('remember').checked
+  };
+  const label = promptLabel();
+  sendBtn.disabled = true;
+  add('user', question, 'model ' + body.model + ' | temp ' + body.temperature.toFixed(1) + ' | docs ' + (body.useDocs ? 'ON' : 'OFF') + ' | memory ' + (body.remember ? 'ON' : 'OFF') + ' | ' + label + ' | asked ' + repeat + ' time(s)');
+
+  for (let i = 1; i <= repeat; i++) {
+    const waiting = add('bot', 'Thinking... (run ' + i + ' of ' + repeat + ')');
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const r = await res.json();
+      waiting.remove();
+      if (r.error) {
+        add('err', 'Error: ' + r.error, 'model ' + r.model + ' | ' + (r.millis / 1000).toFixed(1) + ' s');
+      } else {
+        const meta = 'run ' + i + ' | model ' + r.model + ' | temp ' + r.temperature.toFixed(1)
+          + ' | docs ' + (r.useDocs ? 'ON' : 'OFF')
+          + ' | memory ' + (r.remember ? 'ON' : 'OFF')
+          + ' | ' + label
+          + ' | prompt ' + r.promptTokens + ' tokens | answer ' + r.answerTokens + ' tokens | '
+          + (r.millis / 1000).toFixed(1) + ' s';
+        add('bot', r.answer, meta);
+      }
+    } catch (e) {
+      waiting.remove();
+      add('err', 'Could not reach the Spring Boot app: ' + e, null);
+    }
+    await refreshMemory();
+  }
+  sendBtn.disabled = false;
+}
+
+const memBox = document.getElementById('memory');
+async function refreshMemory() {
+  try {
+    const m = await (await fetch('/api/memory')).json();
+    document.getElementById('sid').textContent = m.conversationId;
+    document.getElementById('memCount').textContent = m.messages.length + ' messages (max 10)';
+    memBox.replaceChildren();
+    if (m.messages.length === 0) {
+      const e = document.createElement('span');
+      e.className = 'memEmpty';
+      e.textContent = 'Nothing remembered yet. Tick "Remember conversation" and ask something.';
+      memBox.appendChild(e);
+      return;
+    }
+    m.messages.forEach(x => {
+      const row = document.createElement('div');
+      row.className = 'memRow ' + (x.role === 'user' ? 'memUser' : 'memAssistant');
+      const role = document.createElement('span');
+      role.className = 'memRole';
+      role.textContent = x.role;
+      row.appendChild(role);
+      row.appendChild(document.createTextNode(x.text));
+      memBox.appendChild(row);
+    });
+  } catch (e) {
+    memBox.textContent = 'Could not load memory: ' + e;
+  }
+}
+
+document.getElementById('newChat').addEventListener('click', async () => {
+  await fetch('/api/reset', { method: 'POST' });
+  log.replaceChildren();
+  await refreshMemory();
+});
+
+refreshMemory();
+
+sendBtn.addEventListener('click', () => { const q = qBox.value; qBox.value = ''; ask(q); });
+qBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !sendBtn.disabled) sendBtn.click(); });
+document.querySelectorAll('.samples button').forEach(b => b.addEventListener('click', () => { if (!sendBtn.disabled) ask(b.dataset.q); }));
+</script>
+</body>
+</html>

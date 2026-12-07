@@ -1,0 +1,16 @@
+PRACTICE DATA - made-up attendance rules for learning. These are NOT real SERP or AP government rules.
+
+ATTENDANCE RULES FOR SERP PRACTICE OFFICE (version 2026)
+
+Rule A1 - Office hours
+- Office hours are 10:00 AM to 5:30 PM, Monday to Saturday.
+- The second Saturday of every month is a holiday.
+
+Rule A2 - Late coming
+- Arriving after 10:15 AM is marked as a late mark.
+- Every 3 late marks in a month deduct half a day of casual leave.
+- If no casual leave is left, the half day is treated as leave without pay.
+
+Rule A3 - Work from home
+- Work from home is not allowed by default.
+- It can be allowed for at most 5 days in a month with written approval from the District Project Manager.
