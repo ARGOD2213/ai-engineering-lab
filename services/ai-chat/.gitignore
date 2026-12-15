@@ -1,0 +1,3 @@
+# Holds the real API key: never commit
+application-local.properties
+target/
