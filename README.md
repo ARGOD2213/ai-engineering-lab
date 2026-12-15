@@ -155,7 +155,7 @@ ai-engineering-lab/
 ├── docs/
 │   ├── architecture/            overview, embedding flow, search flow, security, observability
 │   ├── decisions/               ADR-001 pgvector, ADR-002 embedding model, ADR-003 repo structure
-│   ├── interview/               embeddings, vector databases
+│   ├── interview/               embeddings, vector databases, chat and prompts
 │   └── weekly-notes/            your learning log
 ├── infrastructure/docker/       files mounted by Compose (init + verification SQL)
 ├── postman/                     API collection
