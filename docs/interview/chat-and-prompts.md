@@ -13,7 +13,8 @@ the `Prompt`, calls the model, and converts the answer. Controllers use `ChatCli
 Spring AI auto-configures a `ChatClient.Builder` for the chat model on the classpath, in prototype scope: every
 injection point gets its own builder. That matters here because `PromptController` calls `defaultSystem(...)` on its
 builder; with a shared builder, `/chat` would suddenly get the tutor system prompt too.
-`ChatApiWebTest.chatHasNoSystemPromptEvenThoughPromptControllerSetsOne` checks exactly that.
+`ChatApiWebTest.chatHasNoSystemPromptEvenThoughPromptControllerSetsOne` and
+`AiChatApplicationTest.theAutoConfiguredBuilderIsAFreshInstancePerInjection` check exactly that.
 
 **3. System prompt vs user prompt?**
 The system message holds the fixed rules (who the model is, how to answer) and is sent first on every call

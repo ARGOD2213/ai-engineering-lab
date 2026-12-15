@@ -18,7 +18,7 @@ Two runnable Spring Boot services, plus one folder per topic with notes, experim
 | [`04-ai-agents/`](04-ai-agents/) | Tool calling and agent loops | | planned |
 | [`05-mcp/`](05-mcp/) | Model Context Protocol servers and clients | | planned |
 | [`services/ai-engineering-api/`](services/ai-engineering-api/) | Embeddings → pgvector → semantic search, no LLM (Java 21, Spring Boot 4.1, Spring AI 2.0) | `:8080`, needs Docker (pgvector) | done, 53 tests |
-| [`services/ai-chat/`](services/ai-chat/) | Chat with an LLM (Gemini): `ChatClient` (`/chat`), system prompt + template (`/explain`), structured output into a record (`/leave`) (Java 25, Spring Boot 4.2, Spring AI 2.1) | `:8080`, needs a Gemini key in a git-ignored file | Day 2-4 done, 11 tests |
+| [`services/ai-chat/`](services/ai-chat/) | Chat with an LLM (Gemini): `ChatClient` (`/chat`), system prompt + template (`/explain`), structured output into a record (`/leave`) (Java 25, Spring Boot 4.2, Spring AI 2.1) | `:8080`, needs a Gemini key in a git-ignored file | Day 2-4 done, 13 tests |
 
 ```mermaid
 flowchart LR
@@ -121,7 +121,7 @@ cd services/ai-engineering-api
 ./mvnw test -Preal-model   # 4 extra tests against the real ONNX model, incl. the retrieval evaluation (downloads ~90 MB)
 
 cd services/ai-chat
-./mvnw verify              # 11 tests; Gemini is replaced by a stand-in ChatModel
+./mvnw verify              # 13 tests; Gemini is replaced by a stand-in ChatModel
 ```
 
 | Module | Stand-in used in tests | Kinds of tests |

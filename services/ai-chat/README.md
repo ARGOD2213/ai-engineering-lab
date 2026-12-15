@@ -76,4 +76,5 @@ No API key and no network are needed: every test replaces Gemini with a stand-in
 |---|---|
 | `PromptControllerTest` | the system prompt is sent first and the template placeholders are filled |
 | `LeaveControllerTest` | Spring AI adds the JSON schema to the prompt and maps the reply onto `LeaveRequest` |
+| `AiChatApplicationTest` | the real application context starts without an API key (Gemini switched off, stand-in model in its place), and Spring AI's auto-configured `ChatClient.Builder` is a fresh instance per controller |
 | `ChatApiWebTest` | the HTTP layer of all three endpoints: parameter binding, 400 before any model call, JSON output, 502 on model failure or unreadable reply, no leak of provider errors |
