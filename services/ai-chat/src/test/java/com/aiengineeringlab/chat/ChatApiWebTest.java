@@ -11,6 +11,9 @@ import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.model.ChatModel;
@@ -65,6 +68,16 @@ class ChatApiWebTest {
         @Scope("prototype")
         ChatClient.Builder chatClientBuilder(StandInModel model) {
             return ChatClient.builder(model);
+        }
+
+        // MemoryChatController needs a ChatMemory. The HTTP tests keep it in RAM; the real PostgreSQL
+        // storage is tested in MemoryChatIntegrationTest.
+        @Bean
+        @SuppressWarnings("deprecation")
+        ChatMemory chatMemory() {
+            return MessageWindowChatMemory.builder()
+                    .chatMemoryRepository(new InMemoryChatMemoryRepository())
+                    .build();
         }
     }
 
@@ -183,5 +196,32 @@ class ChatApiWebTest {
                 .andExpect(jsonPath("$.status").value(502))
                 .andExpect(content().string(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("AIza-secret"))));
+    }
+
+    @Test
+    void memoryChatSendsTheEarlierTurnOfTheSameConversation() throws Exception {
+        mvc.perform(get("/memory-chat").param("conversationId", "web-1").param("q", "My name is Ravi"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/memory-chat").param("conversationId", "web-1").param("q", "What is my name?"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN));
+
+        assertThat(model.lastPrompt.getInstructions())
+                .extracting(m -> m.getText())
+                .containsExactly("My name is Ravi", "stub answer", "What is my name?");
+    }
+
+    @Test
+    void memoryChatNeedsAConversationIdAndChecksItBeforeCallingTheModel() throws Exception {
+        mvc.perform(get("/memory-chat").param("q", "hi"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/memory-chat").param("conversationId", "   ").param("q", "hi"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("conversationId must not be blank"));
+        mvc.perform(get("/memory-chat").param("conversationId", "x".repeat(37)).param("q", "hi"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("conversationId must be at most 36 characters"));
+
+        assertThat(model.calls).isZero();
     }
 }

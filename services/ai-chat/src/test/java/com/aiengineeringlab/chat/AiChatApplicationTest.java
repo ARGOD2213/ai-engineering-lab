@@ -16,10 +16,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 
 /**
  * Boots the real application context, with Spring AI's own auto-configuration, but with the Gemini model switched
- * off and a stand-in ChatModel in its place. Proves the wiring the slice tests can't: all three controllers start,
+ * off and a stand-in ChatModel in its place. Chat memory (Day 5) needs PostgreSQL, so a throw-away one is started
+ * in Docker. Proves the wiring the slice tests can't: all three controllers start,
  * the prompt files are found on the classpath, and the auto-configured ChatClient.Builder is a fresh instance per
  * injection point (so PromptController's defaultSystem does not leak into the other controllers).
  */
@@ -28,6 +30,7 @@ import org.springframework.context.annotation.Bean;
         "spring.ai.model.chat=none",
         "spring.ai.model.embedding.text=none"
 })
+@Import(PostgresTestcontainersConfiguration.class)
 class AiChatApplicationTest {
 
     static class StandInModel implements ChatModel {
@@ -59,6 +62,7 @@ class AiChatApplicationTest {
         assertThat(context.getBean(ChatController.class)).isNotNull();
         assertThat(context.getBean(PromptController.class)).isNotNull();
         assertThat(context.getBean(LeaveController.class)).isNotNull();
+        assertThat(context.getBean(MemoryChatController.class)).isNotNull();
     }
 
     @Test

@@ -3,14 +3,17 @@
 ## 1. What this service does
 
 A small Spring Boot service for learning the **chat** side of Spring AI. It sends text to an LLM (Google Gemini)
-and returns the answer, in three steps of growing difficulty:
+and returns the answer, in four steps of growing difficulty:
 
 - `GET /chat` - send one question, get the answer as plain text.
 - `GET /explain` - the same, but with a **system prompt** (fixed rules) and a **prompt template** (a text with `{holes}`).
 - `GET /leave` - **structured output**: free text in, a typed Java object (`LeaveRequest`) out, as JSON.
+- `GET /memory-chat` - **chat memory**: the model remembers earlier messages of the same conversation
+  (`conversationId`). The history is stored in PostgreSQL.
 
-There is no database. The service keeps no state between requests. It is separate from `ai-engineering-api` on
-purpose: that service has embeddings and search but no LLM.
+Only `/memory-chat` keeps state: the chat history, in one PostgreSQL table (section 4). The other three endpoints
+are stateless. The service is separate from `ai-engineering-api` on purpose: that service has embeddings and search
+but no LLM. Both use the same PostgreSQL from the repo's `docker-compose.yml`.
 
 | | |
 |---|---|
@@ -18,8 +21,8 @@ purpose: that service has embeddings and search but no LLM.
 | Spring Boot | 4.2.0 (`spring-boot-starter-web`) |
 | Spring AI | 2.1.0 (`ChatClient`, prompt templates, structured output) |
 | Model | Google Gemini via `spring-ai-starter-model-google-genai` |
-| Database | none |
-| Tests | JUnit 5, AssertJ, MockMvc (`@WebMvcTest`), `@SpringBootTest`; a stand-in model, no key needed |
+| Database | PostgreSQL (same `ai_lab` database as `ai-engineering-api`), only for chat memory |
+| Tests | JUnit 5, AssertJ, MockMvc (`@WebMvcTest`), `@SpringBootTest`, Testcontainers (PostgreSQL); a stand-in model, no key needed |
 
 ## 2. Architecture
 
@@ -59,22 +62,45 @@ services/ai-chat/
 │   ├── PromptController.java                 Day 3: GET /explain  - defaultSystem + template + .param
 │   ├── LeaveController.java                  Day 4: GET /leave    - .entity(LeaveRequest.class)
 │   ├── LeaveRequest.java                     the record the model's JSON is turned into (+ LeaveType enum)
+│   ├── MemoryChatController.java             Day 5: GET /memory-chat - MessageChatMemoryAdvisor + conversationId
+│   ├── ChatMemoryConfig.java                 Day 5: ChatMemory bean = last 20 messages, stored in PostgreSQL
 │   ├── UserInput.java                        input check shared by all endpoints (400 if blank / > 2000 chars)
 │   └── AiCallErrorHandler.java               @RestControllerAdvice: 400 / 502 as problem+json
 ├── src/main/resources/
-│   ├── application.properties                only: spring.profiles.active=local
+│   ├── application.properties                profile `local`, PostgreSQL connection (read from the repo's .env), chat memory table
 │   ├── application-local.properties.example  copy to application-local.properties and put your key in it
 │   └── prompts/
 │       ├── tutor-system.st                   system prompt for /explain (who the model is, how to answer)
 │       ├── explain.st                        user template for /explain, holes {topic} and {level}
 │       └── leave-system.st                   system prompt for /leave, hole {today}
-└── src/test/java/com/aiengineeringlab/chat/  4 test classes, all with a stand-in model (see section 8)
+└── src/test/java/com/aiengineeringlab/chat/  5 test classes + Postgres Testcontainers config, all with a stand-in model (see section 8)
 ```
 
 ## 4. Database
 
-None. Nothing is stored and every request is independent. So there are no tables, indexes, transactions or locks
-here; the "duplicate" and "concurrency" questions are answered per endpoint in section 6, in terms of model calls.
+One table, used only by `/memory-chat`. It is created by Spring AI's JDBC chat memory starter at startup
+(`spring.ai.chat.memory.repository.jdbc.initialize-schema=always` runs its `schema-postgresql.sql`, which uses
+`CREATE TABLE IF NOT EXISTS`, so restarts are safe):
+
+```sql
+SPRING_AI_CHAT_MEMORY (
+    conversation_id VARCHAR(36) NOT NULL,   -- the id the client sends, like a JSESSIONID
+    content         TEXT        NOT NULL,   -- the message text
+    type            VARCHAR(10) NOT NULL,   -- USER, ASSISTANT, SYSTEM or TOOL
+    "timestamp"     TIMESTAMP   NOT NULL,
+    sequence_id     BIGINT      NOT NULL    -- order of messages inside one conversation
+)
+-- indexes on (conversation_id, "timestamp") and (conversation_id, sequence_id)
+```
+
+- **Why not Flyway?** `ai-engineering-api` already runs Flyway (V1 to V4) on the same `public` schema. A second
+  Flyway in this service would fight over the same `flyway_schema_history` table. The starter's own
+  `IF NOT EXISTS` script is enough for one table.
+- **One row per message**, so one question + one answer = 2 rows. Only the last 20 per conversation are kept
+  (section 5.7).
+- **Transactions:** saving a conversation deletes its old rows and inserts the current window inside one
+  transaction (Spring AI's `JdbcChatMemoryRepository`), so a reader never sees half a history.
+- The other endpoints touch no table.
 
 ## 5. Spring AI ideas, step by step
 
@@ -184,9 +210,74 @@ Tests:       Controller -> ChatClient -> StandInModel      -> returns a fixed re
   key is needed) and puts the stand-in model in its place.
 - What these tests cannot check is the **quality** of Gemini's answers. That needs a manual run with a real key.
 
+### 5.7 Chat memory (`ChatMemoryConfig`, `MemoryChatController`)
+
+An LLM remembers nothing. Every call is a new, empty conversation. "Memory" means **we** send the earlier messages
+again with every new question. Spring AI does that with an **advisor**: code that runs before and after the model
+call, like a servlet `Filter` around a servlet.
+
+**The JSP / servlet picture you already know:**
+
+| Spring AI | Servlet world | Job |
+|---|---|---|
+| `ChatMemory` | `HttpSession` | holds the data of one conversation |
+| `conversationId` | `JSESSIONID` cookie | says **whose** data to load |
+| `MessageChatMemoryAdvisor` | a servlet `Filter` | loads before, saves after, the controller does not see it |
+| `JdbcChatMemoryRepository` | session persistence in a DB (like JBoss storing sessions in a database) | where the data actually lives |
+| `MessageWindowChatMemory` (20) | session size limit / timeout | how much is kept |
+
+**One request, step by step** (`GET /memory-chat?conversationId=ravi-1&q=What is my name?`):
+
+```text
+1. Browser  -> MemoryChatController.chat("ravi-1", "What is my name?")
+2. Controller: chatClient.prompt().user(q).advisors(a -> a.param(CONVERSATION_ID, "ravi-1")).call()
+3. Advisor BEFORE the call:
+     chatMemory.get("ravi-1")            -> SELECT ... FROM SPRING_AI_CHAT_MEMORY WHERE conversation_id='ravi-1'
+     -> [USER: My name is Ravi] [ASSISTANT: Nice to meet you, Ravi]
+     puts them in front of the new question
+     chatMemory.add("ravi-1", question)  -> the question is saved now, before the model answers
+4. Model receives:  [USER: My name is Ravi] [ASSISTANT: Nice to meet you, Ravi] [USER: What is my name?]
+5. Model answers:   "Your name is Ravi."
+6. Advisor AFTER the call:
+     chatMemory.add("ravi-1", answer)    -> keeps the last 20, writes them to the table
+7. Controller returns "Your name is Ravi." to the browser
+```
+
+The controller code is almost the same as `/chat`. The only additions are the advisor (set once, in the constructor)
+and the `conversationId` parameter (set per request). That is the point of an advisor: memory is added around the
+call, not mixed into it.
+
+**Why a window of 20 messages?** Every remembered message is sent again on every call, so it costs tokens and
+time, and every model has a maximum prompt size (context window). 20 messages = the last 10 question/answer pairs.
+Older ones are dropped. To remember facts for longer, you would summarise old messages or store facts separately
+(that is what RAG is for).
+
+**Why PostgreSQL and not RAM or local files?**
+
+| Option | Restart | 2 servers behind a load balancer | Verdict |
+|---|---|---|---|
+| RAM (`InMemoryChatMemoryRepository`, the default) | history lost | each server has a different history | fine for tests only |
+| Local files (for example `.gz` per conversation) | survives | server B cannot read server A's files; two requests writing the same file at once can corrupt it; you write the locking, cleanup and format yourself | not shared, not safe |
+| PostgreSQL (`JdbcChatMemoryRepository`) | survives | every server reads the same table | chosen: shared, transactional, already running for `ai-engineering-api` |
+| Redis | survives (if persisted) | shared | also good, and has expiry (TTL) built in; not used here to avoid another container |
+
+This is the same reason clustered JBoss apps store sessions in a shared place instead of in one server's memory.
+
+**Two users, one `conversationId`:** they would read and write the same history: mixed answers and a privacy leak.
+The id must be unique per user and per conversation. In a real app you take it from the logged-in user (for example
+`userId + ":" + chatNumber`), never only from a request parameter. Here there is no login (section 9), so the client
+picks the id.
+
+**Note about Spring AI 2.1:** `ChatMemory`, `MessageWindowChatMemory`, `JdbcChatMemoryRepository` and
+`MessageChatMemoryAdvisor` are marked `@Deprecated` in 2.1. Spring AI is moving to a newer "session memory" module
+(`spring-ai-session`, starter `spring-ai-starter-model-session-jdbc`). This service still uses `ChatMemory` because
+it is the API most tutorials, docs and interview questions use, and the idea (advisor + id + store) is the same in the
+new module. The classes carry `@SuppressWarnings("deprecation")` so the warning is visible in the code, not hidden.
+Moving to session memory is a small, separate step.
+
 ## 6. API walkthrough
 
-All three endpoints are `GET`, open to anyone (no login, see section 9), and return `application/problem+json` on error.
+All four endpoints are `GET`, open to anyone (no login, see section 9), and return `application/problem+json` on error.
 
 ### 6.1 `GET /chat?q=...`
 
@@ -268,6 +359,34 @@ All three endpoints are `GET`, open to anyone (no login, see section 9), and ret
 | Time zone | `LocalDate.now()` uses the server's default time zone. |
 | Security | No authentication. |
 
+### 6.4 `GET /memory-chat?conversationId=...&q=...`
+
+| | |
+|---|---|
+| Who can call | anyone |
+| Request | `GET /memory-chat?conversationId=ravi-1&q=My name is Ravi`, then `GET /memory-chat?conversationId=ravi-1&q=What is my name?` |
+| Response 200 | `text/plain`: the model's answer, for example `Your name is Ravi.` |
+| Errors | 400 `conversationId` missing / blank / over 36 characters, 400 `q` missing / blank / over 2000 chars, 502 model failed |
+
+**Flow:** `MemoryChatController.chat()` -> `UserInput.require()` x2 -> `ChatClient` + `MessageChatMemoryAdvisor` (load history) -> Gemini -> advisor saves question + answer -> text
+
+1. `UserInput.require(conversationId, "conversationId")`, then the 36-character check (the column is `VARCHAR(36)`;
+   without the check a long id would fail inside the database as a 500).
+2. `UserInput.require(q, "q")`.
+3. `.advisors(advisor -> advisor.param(ChatMemory.CONVERSATION_ID, id))` tells the advisor whose history to use.
+4. The advisor loads the last messages of that id from PostgreSQL and puts them before the question.
+5. The advisor stores the question before the call; after Gemini answers it stores the answer (window of 20).
+6. `.content()` returns the answer as text.
+
+| Interview angle | Answer from the code |
+|---|---|
+| Duplicate requests | The same question sent twice is stored twice (4 rows) and costs two model calls. There is no idempotency key. |
+| Concurrency | Different ids never touch each other's rows. Two requests with the **same** id at the same moment can both read the old history, and the later save wins, so one turn can be lost. Fix if needed: one request at a time per conversation (lock, or a queue per id). |
+| Validation | Both parameters checked before any model or database call (the web test proves the model is called 0 times). |
+| Failure handling | The question is saved before the model call. If Gemini fails, the "after" step does not run, so the history keeps the question with no answer, and the client gets 502. If PostgreSQL is down, the call fails before the model is reached. |
+| Restart | History survives a restart, because it is in PostgreSQL (`MemoryChatIntegrationTest.historyIsStoredInPostgresAndSurvivesARestart`). |
+| Security | No authentication: anyone who knows or guesses an id can read that conversation through the model. |
+
 ## 7. Cross-cutting
 
 | Topic | How it works here |
@@ -283,6 +402,8 @@ All three endpoints are `GET`, open to anyone (no login, see section 9), and ret
 
 ### Run
 
+0. `/memory-chat` needs PostgreSQL. From the repo root: `cp .env.example .env` (once), then `docker compose up -d`.
+   The app reads the same `.env` for the database user and password.
 1. Get a Gemini API key (Google AI Studio).
 2. Copy `src/main/resources/application-local.properties.example` to `application-local.properties` in the same folder
    and put the key in it. That file is git-ignored, so the key never reaches GitHub.
@@ -297,22 +418,28 @@ cd services/ai-chat
 curl -s "localhost:8080/chat?q=What%20is%20an%20embedding%3F"
 curl -s "localhost:8080/explain?topic=embeddings&level=beginner"
 curl -s "localhost:8080/leave?text=Hi,%20this%20is%20Ravi.%20Fever,%20need%20leave%20tomorrow%20and%20day%20after."
+curl -s "localhost:8080/memory-chat?conversationId=ravi-1&q=My%20name%20is%20Ravi"
+curl -s "localhost:8080/memory-chat?conversationId=ravi-1&q=What%20is%20my%20name%3F"
+curl -s "localhost:8080/memory-chat?conversationId=sita-1&q=What%20is%20my%20name%3F"   # different id: does not know
 ```
+
+In Git Bash `curl` may print nothing; open the same addresses in Chrome instead.
 
 `ai-engineering-api` also uses port 8080: run one at a time, or add `-Dspring-boot.run.arguments=--server.port=8081`.
 
 ### Test
 
 ```bash
-./mvnw verify      # 13 tests, no key, no network
+./mvnw verify      # 19 tests, no key; Docker must be running (Testcontainers starts a throw-away PostgreSQL)
 ```
 
 | Test class | What it proves |
 |---|---|
 | `PromptControllerTest` | the system prompt is sent first and the template placeholders are filled (no `{topic}` left) |
 | `LeaveControllerTest` | Spring AI adds the JSON schema to the prompt, `{today}` is filled, and the JSON reply is mapped onto `LeaveRequest` (it prints both, so you can see them) |
-| `AiChatApplicationTest` | the real app starts without an API key, finds the prompt files, and each controller gets a fresh `ChatClient.Builder` (no system prompt leak) |
-| `ChatApiWebTest` | the HTTP layer of all three endpoints: parameter binding, 400 before any model call (model called 0 times), JSON output of `/leave`, 502 on model failure or unreadable reply, provider error text not leaked |
+| `AiChatApplicationTest` | the real app starts without an API key (with a throw-away PostgreSQL), finds the prompt files, and each controller gets a fresh `ChatClient.Builder` (no system prompt leak) |
+| `ChatApiWebTest` | the HTTP layer of all four endpoints: parameter binding, 400 before any model call (model called 0 times), JSON output of `/leave`, 502 on model failure or unreadable reply, provider error text not leaked, `/memory-chat` sends the earlier turn (in-memory store here) |
+| `MemoryChatIntegrationTest` | with real PostgreSQL: the same id sends the earlier messages to the model, different ids share nothing, rows are in `SPRING_AI_CHAT_MEMORY` and survive a "restart", only the last 20 messages are kept (it prints what was sent to the model) |
 
 ## 9. Not implemented / known limits
 
@@ -320,7 +447,7 @@ curl -s "localhost:8080/leave?text=Hi,%20this%20is%20Ravi.%20Fever,%20need%20lea
 - **No retry, timeout or circuit breaker** configured in this service. A failed call becomes a 502 straight away.
 - **No output validation** beyond "parses into the record" (dates in order, `days` matching the range are not checked).
 - **No prompt-injection defence** beyond keeping the rules in the system message.
-- **No conversation memory**: each request is independent; the model does not remember earlier questions.
+- **Memory only on `/memory-chat`**, and the `conversationId` comes from the client, not from a login. No expiry: old conversations stay in the table until deleted.
 - **No token or cost metrics.**
 - **Gemini is only exercised manually.** Tests and CI use a stand-in model.
 
