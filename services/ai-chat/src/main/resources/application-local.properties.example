@@ -1,0 +1,6 @@
+# Copy this file to application-local.properties (same folder) and put your own key in it.
+# application-local.properties is git-ignored: the real key never reaches GitHub.
+# Get a free key at Google AI Studio.
+spring.ai.google.genai.api-key=PUT-YOUR-KEY-HERE
+# Optional: pick a model; without this line the starter default is used.
+# spring.ai.google.genai.chat.options.model=

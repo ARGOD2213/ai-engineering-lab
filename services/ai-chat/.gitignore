@@ -1,3 +1,6 @@
 # Holds the real API key: never commit
 application-local.properties
+application-local.yml
+application-local.yaml
+.env
 target/

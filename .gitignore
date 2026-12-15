@@ -7,6 +7,8 @@
 *.p12
 *.jks
 secrets/
+# Spring profile files that hold real API keys (services ship a *.example instead)
+application-local.properties
 
 # --- Java / Maven -----------------------------------------------------------
 target/
