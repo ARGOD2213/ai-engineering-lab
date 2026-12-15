@@ -31,10 +31,25 @@ public class LeaveController {
 
     @GetMapping("/leave")
     public LeaveRequest parse(@RequestParam String text) {
-        return chatClient.prompt()
-                .system(s -> s.text(leaveSystem).param("today", LocalDate.now().toString()))
-                .user(UserInput.require(text, "text"))
+        // Step 1: validate the free text (400 if blank or longer than 2000 characters).
+        String leaveText = UserInput.require(text, "text");
+
+        // Step 2: the model cannot know today's date, but it must turn "tomorrow" into a real date.
+        // So we pass it in: leave-system.st contains {today}, filled here on every request.
+        String today = LocalDate.now().toString();
+
+        // Step 3: call the model and ask for a LeaveRequest instead of a String.
+        // .entity(...) adds "reply with JSON matching this schema" to the prompt, then parses the
+        // JSON reply into the record. If the reply is not valid JSON, it throws and
+        // AiCallErrorHandler answers 502.
+        LeaveRequest leave = chatClient.prompt()
+                .system(systemMessage -> systemMessage
+                        .text(leaveSystem)
+                        .param("today", today))
+                .user(leaveText)
                 .call()
-                .entity(LeaveRequest.class);   // JSON reply -> LeaveRequest record
+                .entity(LeaveRequest.class);
+
+        return leave;
     }
 }

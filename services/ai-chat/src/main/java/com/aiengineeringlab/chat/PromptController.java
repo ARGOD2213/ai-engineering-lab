@@ -33,13 +33,21 @@ public class PromptController {
     @GetMapping(value = "/explain", produces = MediaType.TEXT_PLAIN_VALUE)
     public String explain(@RequestParam String topic,
                           @RequestParam(defaultValue = "beginner") String level) {
+        // Step 1: validate both values before the model is called (400 on bad input).
         String checkedTopic = UserInput.require(topic, "topic");
         String checkedLevel = UserInput.require(level, "level");
-        return chatClient.prompt()
-                .user(u -> u.text(explainTemplate)      // template with {topic} and {level}
-                        .param("topic", checkedTopic)  // fills {topic}
-                        .param("level", checkedLevel)) // fills {level}
+
+        // Step 2: fill the template. explain.st contains {topic} and {level};
+        // each .param(name, value) replaces one placeholder with the real value.
+        // The system prompt is not set here: defaultSystem(...) in the constructor adds it to every call.
+        String answer = chatClient.prompt()
+                .user(userMessage -> userMessage
+                        .text(explainTemplate)
+                        .param("topic", checkedTopic)
+                        .param("level", checkedLevel))
                 .call()
                 .content();
+
+        return answer;
     }
 }

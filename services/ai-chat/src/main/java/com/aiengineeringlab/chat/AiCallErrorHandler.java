@@ -23,8 +23,13 @@ class AiCallErrorHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(AiCallErrorHandler.class);
 
+    // Why a 400 does not end up here as a 502: UserInput throws ResponseStatusException, and the
+    // base class ResponseEntityExceptionHandler already has a more specific handler for it.
+    // Spring always picks the most specific matching handler, so only the remaining
+    // RuntimeExceptions (the model call failures) reach this method.
     @ExceptionHandler(RuntimeException.class)
     ProblemDetail modelCallFailed(RuntimeException ex) {
+        // Log the real cause for us, but never send it to the caller (it can contain key or request details).
         log.warn("AI model call failed: {}", ex.toString());
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY,
                 "The AI model could not produce an answer. Try again later.");
