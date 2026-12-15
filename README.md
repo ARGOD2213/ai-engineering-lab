@@ -17,7 +17,7 @@ Two runnable Spring Boot services, plus one folder per topic with notes, experim
 | [`03-rag/`](03-rag/) | RAG built by hand first (chunking, tokens, retrieval, generation), then ported to Spring AI | lessons in [`CURRICULUM.md`](03-rag/CURRICULUM.md); code grows in `ai-engineering-api/.../rag` | Lesson 0 done |
 | [`04-ai-agents/`](04-ai-agents/) | Tool calling and agent loops | | planned |
 | [`05-mcp/`](05-mcp/) | Model Context Protocol servers and clients | | planned |
-| [`services/ai-engineering-api/`](services/ai-engineering-api/) | Embeddings → pgvector → semantic search, no LLM (Java 21, Spring Boot 4.1, Spring AI 2.0) | `:8080`, needs Docker (pgvector) | done, 53 tests |
+| [`services/ai-engineering-api/`](services/ai-engineering-api/) | Embeddings → pgvector → semantic search, no LLM (Java 21, Spring Boot 4.1, Spring AI 2.0); `rag/` package holds RAG Lesson 0 | `:8080`, needs Docker (pgvector) | done, 53 tests |
 | [`services/ai-chat/`](services/ai-chat/) | Chat with an LLM (Gemini): `ChatClient` (`/chat`), system prompt + template (`/explain`), structured output into a record (`/leave`) (Java 25, Spring Boot 4.2, Spring AI 2.1) | `:8080`, needs a Gemini key in a git-ignored file | Day 2-4 done, 13 tests |
 
 ```mermaid
@@ -31,20 +31,28 @@ flowchart LR
     api -. "milestone 3 joins them: retrieve, then generate (RAG)" .-> chat
 ```
 
-## Milestone 1 in detail: embeddings → pgvector → semantic search
+## API map: every endpoint, where its code lives
 
-```mermaid
-flowchart LR
-    A[Client] --> B[Spring Boot REST API] --> C[Embedding Service] --> D[Embedding Model] --> E[VectorStore] --> F[(PGVector)]
-```
+Each service has a **KT document** (its README) that walks through every endpoint step by step:
+controller -> service -> repository / table, then duplicates, concurrency, transactions, validation and failure handling.
 
-```mermaid
-flowchart LR
-    Q[User Query] --> E[Embedding] --> V[Query Vector] --> S[PGVector Similarity Search] --> K[Top-K Documents]
-```
+| Service | Endpoint | Controller -> service -> storage | KT section |
+|---|---|---|---|
+| ai-engineering-api | `POST /api/embeddings` | `EmbeddingController.embed` -> `EmbeddingService.embed` -> `EmbeddingModel` (nothing stored) | [6.1](services/ai-engineering-api/README.md#61-post-apiembeddings---text-in-vector-out-nothing-stored) |
+| ai-engineering-api | `POST /api/embeddings/similarity` | `EmbeddingController.similarity` -> `EmbeddingService.compare` -> `EmbeddingModel` + `TextSimilarity` | [6.2](services/ai-engineering-api/README.md#62-post-apiembeddingssimilarity---compare-2-to-10-texts) |
+| ai-engineering-api | `POST /api/documents` | `DocumentController.create` -> `DocumentIngestionService.ingest` -> `VectorStore.add` (upsert) + `DocumentRepository.findById` -> `documents_minilm_l6_v2` | [6.3](services/ai-engineering-api/README.md#63-post-apidocuments---store-one-document) |
+| ai-engineering-api | `POST /api/documents/batch` | `DocumentController.createBatch` -> `DocumentIngestionService.ingestAll` -> `VectorStore.add` | [6.4](services/ai-engineering-api/README.md#64-post-apidocumentsbatch---store-up-to-100-documents) |
+| ai-engineering-api | `GET /api/documents/{id}` | `DocumentController.get` -> `DocumentIngestionService.findById` -> `DocumentRepository.findById` (plain SQL) | [6.5](services/ai-engineering-api/README.md#65-get-apidocumentsidincludeembeddingfalse) |
+| ai-engineering-api | `POST /api/search` | `SearchController.search` -> `SemanticSearchService.search` -> `VectorStore.similaritySearch` (pgvector `<=>`) | [6.6](services/ai-engineering-api/README.md#66-post-apisearch---semantic-search) |
+| ai-engineering-api | `GET /api/rag/ping`, `POST /api/rag/embed` | `RagController` -> `RagService` -> `EmbeddingModel` (RAG Lesson 0, work in progress) | [6.7](services/ai-engineering-api/README.md#67-get-apiragping-and-post-apiragembed-rag-lesson-0-work-in-progress) |
+| ai-chat | `GET /chat` | `ChatController.chat` -> `ChatClient` -> Gemini | [6.1](services/ai-chat/README.md#61-get-chatq) |
+| ai-chat | `GET /explain` | `PromptController.explain` -> `ChatClient` (system prompt + template) -> Gemini | [6.2](services/ai-chat/README.md#62-get-explaintopiclevel) |
+| ai-chat | `GET /leave` | `LeaveController.parse` -> `ChatClient` `.entity(LeaveRequest.class)` -> Gemini | [6.3](services/ai-chat/README.md#63-get-leavetext) |
 
-Working state: **Spring Boot 4.1 → Spring AI 2.0 → all-MiniLM-L6-v2 (384-d) → PostgreSQL 17 + pgvector 0.8.7 → semantic search.**
-The LLM is intentionally absent. See [why](01-embeddings/notes/developer-notes.md#why-is-the-llm-intentionally-absent-at-this-stage).
+Concepts explained step by step in the KT documents:
+
+- ai-engineering-api: [embeddings, cosine similarity, pgvector, the dimension check, ingestion, semantic search with top-K and threshold, and the RAG flow with what is built and what is not](services/ai-engineering-api/README.md#4-ai-ideas-step-by-step).
+- ai-chat: [ChatClient, system prompt, prompt templates and `.param`, structured output with `.entity`, 400/502 error handling, and testing with a stand-in model](services/ai-chat/README.md#5-spring-ai-ideas-step-by-step).
 
 ## Roadmap
 
@@ -170,6 +178,7 @@ The structure follows the original plan with two deliberate changes, explained i
 
 ## Where to start reading
 
+0. The two KT documents: [ai-engineering-api](services/ai-engineering-api/README.md) and [ai-chat](services/ai-chat/README.md)
 1. [01-embeddings/README.md](01-embeddings/README.md), then the [experiment](01-embeddings/experiments/semantic-similarity/README.md)
 2. [docs/architecture/overview.md](docs/architecture/overview.md): who does what (Spring Boot / Spring AI / EmbeddingModel / VectorStore / pgvector)
 3. [02-vector-databases/pgvector/README.md](02-vector-databases/pgvector/README.md): the SQL Spring AI generates, plus measured retrieval results
@@ -177,7 +186,13 @@ The structure follows the original plan with two deliberate changes, explained i
 5. [docs/interview/](docs/interview/): practise explaining it
 6. [services/ai-chat/README.md](services/ai-chat/README.md): the LLM side (prompts, templates, structured output)
 
-## Known limitations (milestone 1)
+## Known limitations
+
+Full, per-service lists are in the "Not implemented / known limits" section of each KT document
+([ai-engineering-api](services/ai-engineering-api/README.md#9-not-implemented--known-limits),
+[ai-chat](services/ai-chat/README.md#9-not-implemented--known-limits)). The most important ones:
+
+### ai-engineering-api (milestone 1)
 
 - **OpenAI verified only against a stub.** The `openai` profile is tested end-to-end against a local server that speaks the
   OpenAI embeddings wire format (`OpenAiProfileWiringTest`): model selection, API key header, 1536-d vectors, own table, batching.
@@ -189,8 +204,9 @@ The structure follows the original plan with two deliberate changes, explained i
   makes DJL download PyTorch native libraries from `publish.djl.ai` (corporate proxies may block it; see the service README).
 - **No authentication.** This is a local learning service. See [security](docs/architecture/security.md).
 - **Similarity threshold 0** still hides documents with negative similarity (Spring AI PgVectorStore behaviour).
+- **RAG is not built end to end yet**: retrieval exists (`/api/search`); chunking, prompt augmentation and generation do not.
 
-## Known limitations (ai-chat)
+### ai-chat
 
 - **Gemini is only exercised manually.** Tests and CI use a stand-in `ChatModel`; a real call needs your own key.
 - **No retry, timeout or rate-limit policy is configured in this service** (library defaults apply): a failed call becomes a 502.
