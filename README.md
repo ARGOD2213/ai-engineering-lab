@@ -4,7 +4,34 @@ A hands-on lab for becoming an **AI Application / AI Backend Engineer** on a Jav
 The focus is *using* existing AI models from well-engineered backends: embeddings, vector databases, RAG, tool calling,
 agents, MCP, memory, security, observability. No model training and no ML research.
 
-## Current milestone: 1. Embeddings → pgvector → semantic search
+[![CI](https://github.com/ARGOD2213/ai-engineering-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/ARGOD2213/ai-engineering-lab/actions/workflows/ci.yml)
+
+## Lab map
+
+Two runnable Spring Boot services, plus one folder per topic with notes, experiments and measured results.
+
+| Where | What it teaches | Runs as | Status |
+|---|---|---|---|
+| [`01-embeddings/`](01-embeddings/) | What an embedding is, model choice, cost/latency, the 128-token truncation limit | notes + `run.sh` experiments against `ai-engineering-api` | done |
+| [`02-vector-databases/`](02-vector-databases/) | What a vector DB does; pgvector setup, the SQL Spring AI generates, retrieval quality on a 30-document dataset | `load-dataset.sh`, `search.sh` against `ai-engineering-api` | pgvector done; Chroma/Qdrant/Redis planned |
+| [`03-rag/`](03-rag/) | RAG built by hand first (chunking, tokens, retrieval, generation), then ported to Spring AI | lessons in [`CURRICULUM.md`](03-rag/CURRICULUM.md); code grows in `ai-engineering-api/.../rag` | Lesson 0 done |
+| [`04-ai-agents/`](04-ai-agents/) | Tool calling and agent loops | | planned |
+| [`05-mcp/`](05-mcp/) | Model Context Protocol servers and clients | | planned |
+| [`services/ai-engineering-api/`](services/ai-engineering-api/) | Embeddings → pgvector → semantic search, no LLM (Java 21, Spring Boot 4.1, Spring AI 2.0) | `:8080`, needs Docker (pgvector) | done, 53 tests |
+| [`services/ai-chat/`](services/ai-chat/) | Chat with an LLM (Gemini): `ChatClient` (`/chat`), system prompt + template (`/explain`), structured output into a record (`/leave`) (Java 25, Spring Boot 4.2, Spring AI 2.1) | `:8080`, needs a Gemini key in a git-ignored file | Day 2-4 done, 11 tests |
+
+```mermaid
+flowchart LR
+    subgraph api[ai-engineering-api: no LLM]
+        A1[REST] --> A2[EmbeddingModel<br/>all-MiniLM-L6-v2] --> A3[VectorStore] --> A4[(PostgreSQL + pgvector)]
+    end
+    subgraph chat[ai-chat: LLM]
+        C1[REST] --> C2[ChatClient<br/>prompts + .entity] --> C3[Gemini]
+    end
+    api -. "milestone 3 joins them: retrieve, then generate (RAG)" .-> chat
+```
+
+## Milestone 1 in detail: embeddings → pgvector → semantic search
 
 ```mermaid
 flowchart LR
@@ -24,8 +51,9 @@ The LLM is intentionally absent. See [why](01-embeddings/notes/developer-notes.m
 | # | Milestone | Status |
 |---|-----------|--------|
 | 1 | Embeddings → pgvector → semantic search (no LLM) | **done** |
+| 1b | Chat basics with an LLM: ChatClient, system prompts, templates, structured output (`services/ai-chat`) | **done** (Day 2-4) |
 | 2 | Same dataset and experiment on Chroma, Qdrant, Redis: "what changes when the vector DB changes?" | planned |
-| 3 | RAG: chunking, retrieval tuning, LLM answer generation with sources | planned |
+| 3 | RAG: chunking, retrieval tuning, LLM answer generation with sources | in progress (Lesson 0 done) |
 | 4 | Tool calling and agents | planned |
 | 5 | MCP | planned |
 
@@ -70,13 +98,41 @@ Windows without bash: use the Postman collection in [`postman/`](postman/) or
 
 Stop everything: `Ctrl+C` for the service, then `docker compose down` (add `-v` to delete the data).
 
+### The chat service (needs a Gemini key)
+
+```bash
+cd services/ai-chat
+cp src/main/resources/application-local.properties.example src/main/resources/application-local.properties
+# put your key in application-local.properties (git-ignored), then:
+./mvnw spring-boot:run
+curl -s "localhost:8080/explain?topic=embeddings&level=beginner"
+```
+
+Both services use port 8080: run one at a time, or start one with `--server.port=8081`
+(`./mvnw spring-boot:run -Dspring-boot.run.arguments=--server.port=8081`). Details: [ai-chat README](services/ai-chat/README.md).
+
 ## Tests
+
+No test needs an API key or calls a paid model. Each service is tested on its own:
 
 ```bash
 cd services/ai-engineering-api
-./mvnw test                # 53 tests, no paid API calls (integration tests need Docker)
-./mvnw test -Preal-model   # 4 tests against the real model, including the retrieval evaluation
+./mvnw verify              # 53 tests; integration tests start a throwaway pgvector container (needs Docker)
+./mvnw test -Preal-model   # 4 extra tests against the real ONNX model, incl. the retrieval evaluation (downloads ~90 MB)
+
+cd services/ai-chat
+./mvnw verify              # 11 tests; Gemini is replaced by a stand-in ChatModel
 ```
+
+| Module | Stand-in used in tests | Kinds of tests |
+|---|---|---|
+| ai-engineering-api | `HashingEmbeddingModel` (deterministic, 384-d) | unit (services, similarity math, dimension check), `@WebMvcTest` controller slices (validation, error mapping), Testcontainers pgvector integration (Flyway schema, store, search), OpenAI wire-format test against a local stub server |
+| ai-chat | stand-in `ChatModel` that records the prompt | controller unit tests (exact prompt sent, JSON mapped to record), `@WebMvcTest` over all endpoints (400 before any model call, 502 on model failure) |
+
+Tests tagged `real-model` are excluded by default (Maven profile `default-tests`), so the normal build stays offline-friendly.
+
+**CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `./mvnw -B verify` for both modules on every push and pull
+request (Java 21 for `ai-engineering-api`, Java 25 for `ai-chat`). It uses no secrets.
 
 ## Repository structure
 
@@ -84,6 +140,7 @@ cd services/ai-engineering-api
 ai-engineering-lab/
 ├── README.md                    you are here
 ├── .env.example                 all environment variables (copy to .env, which is git-ignored)
+├── .github/workflows/ci.yml     build + tests for every service, no secrets
 ├── docker-compose.yml           PostgreSQL + pgvector (only service started in milestone 1)
 ├── 01-embeddings/               what/why of embeddings, model choice, cost, latency, limits
 │   ├── notes/                   short "why" answers tied to the code
@@ -93,7 +150,8 @@ ai-engineering-lab/
 │   ├── scripts/                 load-dataset.sh, search.sh
 │   ├── pgvector/                milestone 1: setup, SQL, measured results, gotchas
 │   └── chroma/ qdrant/ redis/   milestone 2 (planned)
-├── 03-rag/ 04-ai-agents/ 05-mcp/    future milestones (intentionally empty)
+├── 03-rag/                      RAG curriculum, lesson notes, sample story (lessons in progress)
+├── 04-ai-agents/ 05-mcp/        future milestones (intentionally empty)
 ├── docs/
 │   ├── architecture/            overview, embedding flow, search flow, security, observability
 │   ├── decisions/               ADR-001 pgvector, ADR-002 embedding model, ADR-003 repo structure
@@ -101,7 +159,9 @@ ai-engineering-lab/
 │   └── weekly-notes/            your learning log
 ├── infrastructure/docker/       files mounted by Compose (init + verification SQL)
 ├── postman/                     API collection
-└── services/ai-engineering-api/ Spring Boot service (modular monolith)
+└── services/
+    ├── ai-engineering-api/      Spring Boot service: embeddings + pgvector search (modular monolith)
+    └── ai-chat/                 Spring Boot service: ChatClient, prompts, structured output (Gemini)
 ```
 
 The structure follows the original plan with two deliberate changes, explained in [ADR-003](docs/decisions/ADR-003-repository-structure.md):
@@ -115,6 +175,7 @@ The structure follows the original plan with two deliberate changes, explained i
 3. [02-vector-databases/pgvector/README.md](02-vector-databases/pgvector/README.md): the SQL Spring AI generates, plus measured retrieval results
 4. [01-embeddings/notes/developer-notes.md](01-embeddings/notes/developer-notes.md): the "why" questions
 5. [docs/interview/](docs/interview/): practise explaining it
+6. [services/ai-chat/README.md](services/ai-chat/README.md): the LLM side (prompts, templates, structured output)
 
 ## Known limitations (milestone 1)
 
@@ -128,3 +189,9 @@ The structure follows the original plan with two deliberate changes, explained i
   makes DJL download PyTorch native libraries from `publish.djl.ai` (corporate proxies may block it; see the service README).
 - **No authentication.** This is a local learning service. See [security](docs/architecture/security.md).
 - **Similarity threshold 0** still hides documents with negative similarity (Spring AI PgVectorStore behaviour).
+
+## Known limitations (ai-chat)
+
+- **Gemini is only exercised manually.** Tests and CI use a stand-in `ChatModel`; a real call needs your own key.
+- **No retry, timeout or rate-limit policy is configured in this service** (library defaults apply): a failed call becomes a 502.
+- **No authentication**, like the rest of the lab: do not expose it publicly, since every request spends tokens on your key.
