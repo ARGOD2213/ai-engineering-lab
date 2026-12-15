@@ -17,6 +17,6 @@ public class ChatController {
 
     @GetMapping(value = "/chat", produces = MediaType.TEXT_PLAIN_VALUE)
     public String chat(@RequestParam String q) {
-        return chatClient.prompt().user(q).call().content();
+        return chatClient.prompt().user(UserInput.require(q, "q")).call().content();
     }
 }

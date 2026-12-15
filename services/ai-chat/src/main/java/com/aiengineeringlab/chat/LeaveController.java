@@ -33,7 +33,7 @@ public class LeaveController {
     public LeaveRequest parse(@RequestParam String text) {
         return chatClient.prompt()
                 .system(s -> s.text(leaveSystem).param("today", LocalDate.now().toString()))
-                .user(text)
+                .user(UserInput.require(text, "text"))
                 .call()
                 .entity(LeaveRequest.class);   // JSON reply -> LeaveRequest record
     }

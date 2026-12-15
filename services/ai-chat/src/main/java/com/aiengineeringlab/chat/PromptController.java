@@ -33,10 +33,12 @@ public class PromptController {
     @GetMapping(value = "/explain", produces = MediaType.TEXT_PLAIN_VALUE)
     public String explain(@RequestParam String topic,
                           @RequestParam(defaultValue = "beginner") String level) {
+        String checkedTopic = UserInput.require(topic, "topic");
+        String checkedLevel = UserInput.require(level, "level");
         return chatClient.prompt()
                 .user(u -> u.text(explainTemplate)      // template with {topic} and {level}
-                        .param("topic", topic)         // fills {topic}
-                        .param("level", level))        // fills {level}
+                        .param("topic", checkedTopic)  // fills {topic}
+                        .param("level", checkedLevel)) // fills {level}
                 .call()
                 .content();
     }
