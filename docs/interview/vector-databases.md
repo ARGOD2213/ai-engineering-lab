@@ -57,6 +57,30 @@ smaller or shortened-dimension embeddings, `halfvec` (2 bytes per dimension), pa
 Vector: paraphrases and natural-language questions. Keyword: exact terms, codes, names, numbers. Production systems
 often combine both (hybrid search with rank fusion).
 
+## Data safety in this service (answers match the ai-engineering-api KT document)
+
+**14. The client sends the same "store document" request twice. Do you get two rows?**
+Not if it sends an `id`. PgVectorStore writes `INSERT ... ON CONFLICT (id) DO UPDATE`, and `id` is the primary key, so
+the second call updates the same row (`PgVectorIntegrationTest.reIngestingTheSameIdUpdatesInsteadOfDuplicating`).
+Without an `id` each call gets a new UUID, so a retry creates a second row. Advice: send an id for safe retries.
+
+**15. Two requests store the same id at the same moment. What happens?**
+No application lock is needed. PostgreSQL locks the conflicting row during `ON CONFLICT DO UPDATE`, so the two writes
+run one after the other and the last one wins. A duplicate row is impossible because of the primary key.
+
+**16. Where are the transactions?**
+There is no `@Transactional` in our code. A single document is one upsert statement, which is atomic. The embedding is
+computed before the insert, so a model failure writes nothing. A batch is not guaranteed all-or-nothing if the database
+fails mid-way; because every write is an upsert, resending the batch is safe.
+
+**17. The embedding model or the database is down. What does the caller see?**
+`503` problem+json with a generic message that says which one failed (`EmbeddingProviderException` or
+`VectorStoreUnavailableException`). The provider's own error text is only logged, never returned.
+
+**18. How do you stop someone storing a 1536-number vector in the 384 table?**
+Three layers: `EmbeddingDimensionVerifier` refuses to start the app if the model's real output size differs from the
+config; PgVectorStore validates the table schema at startup; and the `vector(384)` column rejects a wrong-size insert.
+
 ## Stretch (ask ChatGPT)
 
 - IVFFlat vs. HNSW: build time, memory, recall, updates.
