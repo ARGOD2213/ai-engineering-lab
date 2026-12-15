@@ -102,7 +102,11 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         meterRegistry.counter("lab.api.errors", "type", type).increment();
     }
 
+    /** Only the class name of the root problem is logged at WARN; the full message may contain secrets. */
     private static String causeType(Throwable ex) {
-        return ex.getCause() != null ? ex.getCause().getClass().getName() : "none";
+        if (ex.getCause() == null) {
+            return "none";
+        }
+        return ex.getCause().getClass().getName();
     }
 }

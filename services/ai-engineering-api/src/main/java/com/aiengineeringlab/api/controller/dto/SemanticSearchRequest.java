@@ -34,11 +34,21 @@ public record SemanticSearchRequest(
 
     public static final int DEFAULT_TOP_K = 5;
 
+    public static final double DEFAULT_SIMILARITY_THRESHOLD = 0.0;
+
+    /** topK is optional in the JSON; when it is missing we return the 5 nearest documents. */
     public int topKOrDefault() {
-        return topK != null ? topK : DEFAULT_TOP_K;
+        if (topK == null) {
+            return DEFAULT_TOP_K;
+        }
+        return topK;
     }
 
+    /** similarityThreshold is optional; when it is missing we accept every match (see the note on the field). */
     public double similarityThresholdOrDefault() {
-        return similarityThreshold != null ? similarityThreshold : 0.0;
+        if (similarityThreshold == null) {
+            return DEFAULT_SIMILARITY_THRESHOLD;
+        }
+        return similarityThreshold;
     }
 }
