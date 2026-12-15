@@ -8,6 +8,8 @@ import com.aiengineeringlab.api.domain.StoredDocument;
 import com.aiengineeringlab.api.service.DocumentIngestionService;
 import jakarta.validation.Valid;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -41,7 +43,11 @@ public class DocumentController {
     @PostMapping("/batch")
     @ResponseStatus(HttpStatus.CREATED)
     public BatchIngestionResult createBatch(@Valid @RequestBody BatchCreateDocumentsRequest request) {
-        return ingestionService.ingestAll(request.documents().stream().map(DocumentController::toNewDocument).toList());
+        List<NewDocument> newDocuments = new ArrayList<>();
+        for (CreateDocumentRequest document : request.documents()) {
+            newDocuments.add(toNewDocument(document));
+        }
+        return ingestionService.ingestAll(newDocuments);
     }
 
     /** Reads a stored document back. {@code includeEmbedding=true} also returns the vector stored in pgvector. */
@@ -51,7 +57,12 @@ public class DocumentController {
         return ingestionService.findById(id, includeEmbedding);
     }
 
+    /** Converts the HTTP request (DTO) into the service's input type. Missing metadata becomes an empty map. */
     private static NewDocument toNewDocument(CreateDocumentRequest request) {
-        return new NewDocument(request.id(), request.text(), request.metadata() != null ? request.metadata() : Map.of());
+        Map<String, Object> metadata = request.metadata();
+        if (metadata == null) {
+            metadata = Map.of();
+        }
+        return new NewDocument(request.id(), request.text(), metadata);
     }
 }

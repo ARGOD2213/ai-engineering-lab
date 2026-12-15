@@ -1,10 +1,8 @@
 package com.aiengineeringlab.api.service;
 
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * Small, dependency-free similarity functions used by the experiments.
@@ -60,10 +58,19 @@ public final class TextSimilarity {
         return (double) intersection.size() / union.size();
     }
 
+    /** Lower-cases the text, splits it on anything that is not a letter or digit, and drops stop words. */
     static Set<String> words(String text) {
-        return Arrays.stream(text.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+"))
-                .filter(word -> !word.isBlank())
-                .filter(word -> !STOP_WORDS.contains(word))
-                .collect(Collectors.toSet());
+        String[] parts = text.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+");
+        Set<String> words = new HashSet<>();
+        for (String word : parts) {
+            if (word.isBlank()) {
+                continue;
+            }
+            if (STOP_WORDS.contains(word)) {
+                continue;
+            }
+            words.add(word);
+        }
+        return words;
     }
 }

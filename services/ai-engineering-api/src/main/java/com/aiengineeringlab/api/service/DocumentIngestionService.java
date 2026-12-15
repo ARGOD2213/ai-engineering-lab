@@ -11,9 +11,9 @@ import com.aiengineeringlab.api.exception.VectorStoreUnavailableException;
 import com.aiengineeringlab.api.repository.DocumentRepository;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,6 +50,13 @@ public class DocumentIngestionService {
                 .register(meterRegistry);
     }
 
+    /**
+     * Embeds and stores one document, then reads it back from PostgreSQL.
+     * <p>
+     * Duplicate requests: if the id already exists, PgVectorStore's
+     * {@code INSERT ... ON CONFLICT (id) DO UPDATE} overwrites the row instead of adding a second one,
+     * so sending the same request twice leaves exactly one row (idempotent upsert, protected by the primary key).
+     */
     public StoredDocument ingest(NewDocument newDocument) {
         Document document = toSpringAiDocument(newDocument);
         store(List.of(document));
@@ -57,10 +64,24 @@ public class DocumentIngestionService {
         return findById(document.getId(), false);
     }
 
+    /**
+     * Embeds and stores many documents. Spring AI sends all texts to the embedding model in batches
+     * (fewer model calls than one per document) and then upserts the rows.
+     */
     public BatchIngestionResult ingestAll(List<NewDocument> newDocuments) {
-        List<Document> documents = newDocuments.stream().map(this::toSpringAiDocument).toList();
+        // Convert and validate every document first, so a bad one fails the request before anything is embedded.
+        List<Document> documents = new ArrayList<>();
+        for (NewDocument newDocument : newDocuments) {
+            documents.add(toSpringAiDocument(newDocument));
+        }
+
         store(documents);
-        return new BatchIngestionResult(documents.size(), documents.stream().map(Document::getId).toList(),
+
+        List<String> storedIds = new ArrayList<>();
+        for (Document document : documents) {
+            storedIds.add(document.getId());
+        }
+        return new BatchIngestionResult(documents.size(), storedIds,
                 embeddingProperties.model(), embeddingProperties.dimensions());
     }
 
@@ -87,17 +108,36 @@ public class DocumentIngestionService {
             throw new EmbeddingProviderException("Could not embed documents", ex);
         }
         ingestedDocuments.increment(documents.size());
-        long totalChars = documents.stream().mapToLong(document -> Objects.requireNonNull(document.getText()).length()).sum();
+
+        long totalChars = 0;
+        for (Document document : documents) {
+            String text = document.getText();
+            if (text != null) {
+                totalChars += text.length();
+            }
+        }
+        // Log counts and sizes only - never the text, it may contain personal data.
         log.info("Stored documents: count={} totalChars={} model={} latencyMs={}",
                 documents.size(), totalChars, embeddingProperties.model(), (System.nanoTime() - start) / 1_000_000);
     }
 
+    /** Converts our input type into Spring AI's {@link Document}, checking metadata and choosing an id. */
     private Document toSpringAiDocument(NewDocument newDocument) {
         Map<String, Object> metadata = newDocument.metadata();
-        if (metadata.entrySet().stream().anyMatch(entry -> entry.getKey() == null || entry.getValue() == null)) {
-            throw new InvalidRequestException("metadata keys and values must not be null");
+        // Spring AI's Document constructor rejects null keys/values with an IllegalArgumentException, which the
+        // generic handler would turn into a 500. Checking here first gives the client a clear 400 instead.
+        for (Map.Entry<String, Object> entry : metadata.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) {
+                throw new InvalidRequestException("metadata keys and values must not be null");
+            }
         }
-        String id = newDocument.id() != null ? newDocument.id() : UUID.randomUUID().toString();
+
+        // No id from the client: generate one. A client-chosen id makes re-sending the same document an update.
+        String id = newDocument.id();
+        if (id == null) {
+            id = UUID.randomUUID().toString();
+        }
+
         return Document.builder().id(id).text(newDocument.text()).metadata(metadata).build();
     }
 }

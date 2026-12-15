@@ -42,12 +42,19 @@ public class DocumentRepository {
     }
 
     public Optional<StoredDocument> findById(String id, boolean includeEmbedding) {
+        // The vector is large (384 or 1536 numbers), so it is only selected when the caller asks for it.
+        String embeddingColumn = "";
+        if (includeEmbedding) {
+            embeddingColumn = ", embedding::text AS embedding";
+        }
+        // The id is a bind parameter (:id), never concatenated, so it cannot inject SQL.
+        // Only the table name is formatted in, and it was validated in the constructor.
         String sql = """
                 SELECT id, content, metadata::text AS metadata, vector_dims(embedding) AS dimensions,
                        created_at %s
                 FROM %s
                 WHERE id = :id
-                """.formatted(includeEmbedding ? ", embedding::text AS embedding" : "", qualifiedTableName);
+                """.formatted(embeddingColumn, qualifiedTableName);
         return jdbcClient.sql(sql)
                 .param("id", id)
                 .query((rs, rowNum) -> mapRow(rs, includeEmbedding))
@@ -65,7 +72,10 @@ public class DocumentRepository {
     @SuppressWarnings("unchecked")
     private StoredDocument mapRow(ResultSet rs, boolean includeEmbedding) throws SQLException {
         Map<String, Object> metadata = jsonMapper.readValue(rs.getString("metadata"), Map.class);
-        float[] embedding = includeEmbedding ? parseVector(rs.getString("embedding")) : null;
+        float[] embedding = null;
+        if (includeEmbedding) {
+            embedding = parseVector(rs.getString("embedding"));
+        }
         return new StoredDocument(
                 rs.getString("id"),
                 rs.getString("content"),

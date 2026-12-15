@@ -71,10 +71,15 @@ public class SemanticSearchService {
             hits.add(toHit(i + 1, documents.get(i)));
         }
         resultCount.record(hits.size());
+
+        String topScore = "n/a";
+        if (!hits.isEmpty()) {
+            topScore = "%.4f".formatted(hits.getFirst().score());
+        }
         // The query itself is not logged: user questions can contain personal data.
         log.info("Semantic search: queryChars={} topK={} threshold={} filtered={} results={} topScore={} latencyMs={}",
                 query.length(), topK, similarityThreshold, request.hasFilterExpression(), hits.size(),
-                hits.isEmpty() ? "n/a" : "%.4f".formatted(hits.getFirst().score()), latencyMs);
+                topScore, latencyMs);
 
         return new SearchResult(query, topK, similarityThreshold, filterExpression, embeddingProperties.model(),
                 hits.size(), hits);
@@ -106,8 +111,21 @@ public class SemanticSearchService {
         Map<String, Object> metadata = new HashMap<>(document.getMetadata());
         // PgVectorStore adds the raw distance to the metadata; expose it as its own field instead.
         Object distanceValue = metadata.remove(DocumentMetadata.DISTANCE.value());
-        double score = document.getScore() != null ? document.getScore() : 0.0;
-        double distance = distanceValue instanceof Number number ? number.doubleValue() : 1.0 - score;
+
+        // score = cosine similarity (higher = closer). Spring AI computes it as 1 - distance.
+        double score = 0.0;
+        if (document.getScore() != null) {
+            score = document.getScore();
+        }
+
+        // distance = what pgvector's <=> returned (lower = closer). Fall back to 1 - score if it is missing.
+        double distance;
+        if (distanceValue instanceof Number number) {
+            distance = number.doubleValue();
+        }
+        else {
+            distance = 1.0 - score;
+        }
         return new SearchHit(rank, document.getId(), document.getText(), metadata, round(score), round(distance));
     }
 
