@@ -30,7 +30,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * HTTP layer of all three endpoints, with a stand-in ChatModel instead of Gemini
+ * HTTP layer of all endpoints, with a stand-in ChatModel instead of Gemini
  * (no API key, no network, no cost).
  *
  * Covers what the plain controller tests cannot: request parameter binding, 400 for bad
@@ -68,6 +68,12 @@ class ChatApiWebTest {
         @Scope("prototype")
         ChatClient.Builder chatClientBuilder(StandInModel model) {
             return ChatClient.builder(model);
+        }
+
+        // LoanChatController needs the loan tool; it brings its own small H2 database.
+        @Bean
+        LoanTools loanTools() {
+            return new LoanTools(new LoanRepository());
         }
 
         // MemoryChatController needs a ChatMemory. The HTTP tests keep it in RAM; the real PostgreSQL
@@ -223,5 +229,26 @@ class ChatApiWebTest {
                 .andExpect(jsonPath("$.detail").value("conversationId must be at most 36 characters"));
 
         assertThat(model.calls).isZero();
+    }
+
+    @Test
+    void toolEndpointsCheckTheQuestionBeforeCallingTheModel() throws Exception {
+        mvc.perform(get("/tool-chat").param("q", "   "))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("q must not be blank"));
+        mvc.perform(get("/loan-chat").param("q", ""))
+                .andExpect(status().isBadRequest());
+
+        assertThat(model.calls).isZero();
+    }
+
+    @Test
+    void toolEndpointsReturnPlainText() throws Exception {
+        mvc.perform(get("/tool-chat").param("q", "hello"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN));
+        mvc.perform(get("/loan-chat").param("q", "hello"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN));
     }
 }

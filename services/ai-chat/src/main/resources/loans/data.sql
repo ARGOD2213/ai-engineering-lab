@@ -1,0 +1,3 @@
+INSERT INTO loan VALUES ('L-1001', 'Lakshmi SHG, Eluru',      50000.00, 12000.00, 'ACTIVE', DATE '2027-01-05');
+INSERT INTO loan VALUES ('L-1002', 'Sravani SHG, Guntur',     75000.00, 75000.00, 'OVERDUE', DATE '2026-12-01');
+INSERT INTO loan VALUES ('L-1003', 'Durga SHG, Vijayawada',   30000.00,     0.00, 'CLOSED', NULL);

@@ -3,13 +3,16 @@
 ## 1. What this service does
 
 A small Spring Boot service for learning the **chat** side of Spring AI. It sends text to an LLM (Google Gemini)
-and returns the answer, in four steps of growing difficulty:
+and returns the answer, in six steps of growing difficulty:
 
 - `GET /chat` - send one question, get the answer as plain text.
 - `GET /explain` - the same, but with a **system prompt** (fixed rules) and a **prompt template** (a text with `{holes}`).
 - `GET /leave` - **structured output**: free text in, a typed Java object (`LeaveRequest`) out, as JSON.
 - `GET /memory-chat` - **chat memory**: the model remembers earlier messages of the same conversation
   (`conversationId`). The history is stored in PostgreSQL.
+- `GET /tool-chat` - **tool calling**: the model asks our Java methods for facts it cannot know (server time, weather).
+- `GET /loan-chat` - **a tool with an input that can fail**: the model looks up a fake loan in an H2 table and gets a
+  clean "not found" or "bad id" answer instead of guessing.
 
 Only `/memory-chat` keeps state: the chat history, in one PostgreSQL table (section 4). The other three endpoints
 are stateless. The service is separate from `ai-engineering-api` on purpose: that service has embeddings and search
@@ -64,6 +67,12 @@ services/ai-chat/
 │   ├── LeaveRequest.java                     the record the model's JSON is turned into (+ LeaveType enum)
 │   ├── MemoryChatController.java             Day 5: GET /memory-chat - MessageChatMemoryAdvisor + conversationId
 │   ├── ChatMemoryConfig.java                 Day 5: ChatMemory bean = last 20 messages, stored in PostgreSQL
+│   ├── ToolChatController.java               Day 8: GET /tool-chat - .tools(new ServerTools())
+│   ├── ServerTools.java                      Day 8: @Tool getServerTime(), getWeather(city)
+│   ├── LoanChatController.java               Day 9: GET /loan-chat - defaultSystem + defaultTools(loanTools)
+│   ├── LoanTools.java                        Day 9: @Tool getLoanStatus(loanId): found / NOT_FOUND / throws on bad id
+│   ├── LoanRepository.java                   Day 9: private in-memory H2 with fake loans (JdbcTemplate, ? parameters)
+│   ├── Loan.java                             Day 9: record for one loan row
 │   ├── UserInput.java                        input check shared by all endpoints (400 if blank / > 2000 chars)
 │   └── AiCallErrorHandler.java               @RestControllerAdvice: 400 / 502 as problem+json
 ├── src/main/resources/
@@ -72,8 +81,10 @@ services/ai-chat/
 │   └── prompts/
 │       ├── tutor-system.st                   system prompt for /explain (who the model is, how to answer)
 │       ├── explain.st                        user template for /explain, holes {topic} and {level}
-│       └── leave-system.st                   system prompt for /leave, hole {today}
-└── src/test/java/com/aiengineeringlab/chat/  5 test classes + Postgres Testcontainers config, all with a stand-in model (see section 8)
+│       ├── leave-system.st                   system prompt for /leave, hole {today}
+│       └── loan-system.st                    system prompt for /loan-chat (use the tool, never invent loan data)
+│   └── loans/schema.sql, loans/data.sql      Day 9: the fake loan table and its 3 rows (H2 only)
+└── src/test/java/com/aiengineeringlab/chat/  9 test classes + Postgres Testcontainers config + tool stand-in model, all with a stand-in model (see section 8)
 ```
 
 ## 4. Database
@@ -100,6 +111,9 @@ SPRING_AI_CHAT_MEMORY (
   (section 5.7).
 - **Transactions:** saving a conversation deletes its old rows and inserts the current window inside one
   transaction (Spring AI's `JdbcChatMemoryRepository`), so a reader never sees half a history.
+- `/loan-chat` uses its own small **H2** database in RAM (`loans/schema.sql`, 3 fake rows), created inside
+  `LoanRepository`. It is not a Spring `DataSource` bean on purpose: a second `DataSource` bean would stop Spring Boot
+  from configuring the PostgreSQL one. It is gone on restart, which is fine for practice data.
 - The other endpoints touch no table.
 
 ## 5. Spring AI ideas, step by step
@@ -275,9 +289,71 @@ it is the API most tutorials, docs and interview questions use, and the idea (ad
 new module. The classes carry `@SuppressWarnings("deprecation")` so the warning is visible in the code, not hidden.
 Moving to session memory is a small, separate step.
 
+### 5.8 Tool calling (`ToolChatController`, `ServerTools`) - Day 8
+
+A model only knows what it learned in training. Ask "what time is it on the server?" and it can only guess. Tool
+calling lets it **ask our code** for the real answer. A tool is a normal Java method marked `@Tool`.
+
+```text
+1. You:         GET /tool-chat?q=What is the time on the server?
+2. Spring AI -> model:  the question + a menu of tools (name, description, inputs as JSON schema)
+3. Model -> Spring AI:  "please call getServerTime with {}"      <- a request, NOT an answer. Nothing has run yet.
+4. Spring AI:   finds the @Tool method getServerTime() and runs it -> "2026-12-20 02:11 IST"
+5. Spring AI -> model:  [TOOL] getServerTime returned "2026-12-20 02:11 IST"
+6. Model -> you:        "It's 2:11 AM on the server."
+```
+
+Steps 2 to 5 all happen inside one `.call()`. The model never runs our code; it can only ask. This is exactly what the
+test prints (`ToolChatControllerTest`):
+
+```text
+tool menu: [getWeather, getServerTime]
+[USER] What is the time on the server?
+[ASSISTANT] please call getServerTime with {}
+[TOOL] getServerTime returned: "2026-12-20 02:11 IST"
+```
+
+**Who runs the tool?** `ChatClient` adds a `ToolCallingAdvisor` by itself when `.tools(...)` is used (an advisor,
+like the memory advisor of Day 5). It sees the "please call" reply, runs the method and calls the model again.
+
+**Servlet picture:** the tool menu is like a list of REST endpoints you give a colleague; the model is the colleague
+who can say "call GET /time for me", and Spring AI is the HTTP client that actually makes the call.
+
+### 5.9 A tool with an input, and what the model sees when it fails (`LoanTools`) - Day 9
+
+**How the value gets in.** From the parameter and its `@ToolParam` description, Spring AI builds this JSON schema and
+sends it on the menu:
+
+```json
+{ "type": "object",
+  "properties": { "loanId": { "type": "string", "description": "Loan id in the form L- and 4 digits, for example L-1001" } },
+  "required": [ "loanId" ] }
+```
+
+The model replies `please call getLoanStatus with {"loanId":"L-1001"}`, and Spring AI turns that JSON into the
+`String loanId` argument, the same way `@RequestParam` turns `?loanId=L-1001` into a String. That is why the
+`@ToolParam` description matters: it is the only "documentation" the model reads.
+
+**Three outcomes, three ways of answering:**
+
+| Case | What the method does | What the model receives |
+|---|---|---|
+| Found (`L-1001`) | returns a text line | `"Loan L-1001: borrower Lakshmi SHG, Eluru, ... status ACTIVE"` |
+| Not found (`L-9999`) | **returns** a `NOT_FOUND: ...` line, no exception | `"NOT_FOUND: there is no loan with id L-9999. Do not guess ..."` |
+| Bad id (`1234`) | **throws** `IllegalArgumentException` | only the message: `Loan id '1234' is not valid. A loan id looks like L-1001.` |
+
+- "Not found" is a normal answer, not an error, so it is returned. The system prompt and the line itself tell the
+  model not to invent details. Without this, a model may make up a borrower and an amount.
+- When a tool **throws**, Spring AI catches it and sends the exception **message** back to the model as the tool
+  result. The HTTP request does not fail (no 502): the model reads the message and asks the user to fix the id.
+  Because the model sees the message (and may repeat it to the user), never put SQL, stack traces or secrets in it.
+- A returned `String` is converted to JSON, so it reaches the model inside quotes. A returned record would arrive as
+  a JSON object.
+- The id goes into SQL as a `?` parameter, so `L-1001' OR '1'='1` is just an unknown id (`LoanRepositoryTest`).
+
 ## 6. API walkthrough
 
-All four endpoints are `GET`, open to anyone (no login, see section 9), and return `application/problem+json` on error.
+All six endpoints are `GET`, open to anyone (no login, see section 9), and return `application/problem+json` on error.
 
 ### 6.1 `GET /chat?q=...`
 
@@ -387,6 +463,44 @@ All four endpoints are `GET`, open to anyone (no login, see section 9), and retu
 | Restart | History survives a restart, because it is in PostgreSQL (`MemoryChatIntegrationTest.historyIsStoredInPostgresAndSurvivesARestart`). |
 | Security | No authentication: anyone who knows or guesses an id can read that conversation through the model. |
 
+### 6.5 `GET /tool-chat?q=...`
+
+| | |
+|---|---|
+| Who can call | anyone |
+| Request | `GET /tool-chat?q=What is the time on the server?` or `?q=What is the weather in Hyderabad?` |
+| Response 200 | `text/plain`, for example `It's 2:11 AM on the server.` |
+| Errors | 400 `q` missing / blank / over 2000 chars, 502 model failed |
+
+**Flow:** `ToolChatController.chat()` -> `UserInput.require()` -> `ChatClient.prompt().user(q).tools(serverTools)` -> Gemini asks for a tool -> `ServerTools` method runs -> Gemini answers -> text
+
+| Interview angle | Answer from the code |
+|---|---|
+| Cost | A question that uses a tool costs **two** model calls. One that needs no tool costs one (`noToolNeededMeansOneModelCall`). |
+| Concurrency | `ServerTools` has no state, so one shared instance is safe. |
+| Proof the model used the tool | The `[tool] ...` line prints in the console only when Spring AI ran the method. |
+| Security | No authentication. Tools here only read; a tool that changes data would need checks of its own. |
+
+### 6.6 `GET /loan-chat?q=...`
+
+| | |
+|---|---|
+| Who can call | anyone |
+| Request | `GET /loan-chat?q=What is the status of loan L-1001?` (also try `L-9999` and `loan 1234`) |
+| Response 200 | `text/plain`, for example `Loan L-1001 for Lakshmi SHG is active, 12,000 rupees outstanding, next due 5 Jan 2027.` |
+| Errors | 400 `q` missing / blank / over 2000 chars, 502 model failed. A bad or unknown loan id is **not** an HTTP error: the model explains it. |
+
+**Flow:** `LoanChatController.chat()` -> `ChatClient` (system `loan-system.st` + `defaultTools(loanTools)`) -> Gemini asks `getLoanStatus({"loanId":...})` -> `LoanTools` -> `LoanRepository` (H2) -> result text -> Gemini answers
+
+| Interview angle | Answer from the code |
+|---|---|
+| Validation | The question: `UserInput.require`. The loan id: checked **inside the tool** (`L-` + 4 digits), because the model, not the user, fills it. |
+| Not found | Returned as a `NOT_FOUND` line, not thrown: it is an expected answer. |
+| Failure handling | A thrown exception becomes the tool result (message only). A database down would also come back as a message; in production you would log it and return a generic "try again later". |
+| SQL injection | `?` parameter in `JdbcTemplate.query`, tested. |
+| Hallucination | System prompt: "Never invent loan details". The tool's NOT_FOUND line repeats it. |
+| Security | No authentication: anyone can ask about any loan id. A real service would check who is asking before the tool runs. |
+
 ## 7. Cross-cutting
 
 | Topic | How it works here |
@@ -421,6 +535,9 @@ curl -s "localhost:8080/leave?text=Hi,%20this%20is%20Ravi.%20Fever,%20need%20lea
 curl -s "localhost:8080/memory-chat?conversationId=ravi-1&q=My%20name%20is%20Ravi"
 curl -s "localhost:8080/memory-chat?conversationId=ravi-1&q=What%20is%20my%20name%3F"
 curl -s "localhost:8080/memory-chat?conversationId=sita-1&q=What%20is%20my%20name%3F"   # different id: does not know
+curl -s "localhost:8080/tool-chat?q=What%20is%20the%20time%20on%20the%20server%3F"
+curl -s "localhost:8080/loan-chat?q=What%20is%20the%20status%20of%20loan%20L-1001%3F"
+curl -s "localhost:8080/loan-chat?q=What%20is%20the%20status%20of%20loan%20L-9999%3F"        # not found
 ```
 
 In Git Bash `curl` may print nothing; open the same addresses in Chrome instead.
@@ -430,7 +547,7 @@ In Git Bash `curl` may print nothing; open the same addresses in Chrome instead.
 ### Test
 
 ```bash
-./mvnw verify      # 19 tests, no key; Docker must be running (Testcontainers starts a throw-away PostgreSQL)
+./mvnw verify      # 33 tests, no key; Docker must be running (Testcontainers starts a throw-away PostgreSQL)
 ```
 
 | Test class | What it proves |
@@ -439,6 +556,9 @@ In Git Bash `curl` may print nothing; open the same addresses in Chrome instead.
 | `LeaveControllerTest` | Spring AI adds the JSON schema to the prompt, `{today}` is filled, and the JSON reply is mapped onto `LeaveRequest` (it prints both, so you can see them) |
 | `AiChatApplicationTest` | the real app starts without an API key (with a throw-away PostgreSQL), finds the prompt files, and each controller gets a fresh `ChatClient.Builder` (no system prompt leak) |
 | `ChatApiWebTest` | the HTTP layer of all four endpoints: parameter binding, 400 before any model call (model called 0 times), JSON output of `/leave`, 502 on model failure or unreadable reply, provider error text not leaked, `/memory-chat` sends the earlier turn (in-memory store here) |
+| `ToolChatControllerTest` | Day 8: both tools are on the menu, the model's "please call" makes Spring AI run our method and send the result back (2 model calls), no tool = 1 call (prints the conversation) |
+| `LoanChatControllerTest` | Day 9: the input schema the model sees, found / NOT_FOUND / bad id (tool throws, model gets only the message, no HTTP error) (prints each conversation) |
+| `LoanRepositoryTest` | the H2 table: found, closed loan has no due date, unknown id is empty, SQL in the id is harmless |
 | `MemoryChatIntegrationTest` | with real PostgreSQL: the same id sends the earlier messages to the model, different ids share nothing, rows are in `SPRING_AI_CHAT_MEMORY` and survive a "restart", only the last 20 messages are kept (it prints what was sent to the model) |
 
 ## 9. Not implemented / known limits
@@ -448,6 +568,7 @@ In Git Bash `curl` may print nothing; open the same addresses in Chrome instead.
 - **No output validation** beyond "parses into the record" (dates in order, `days` matching the range are not checked).
 - **No prompt-injection defence** beyond keeping the rules in the system message.
 - **Memory only on `/memory-chat`**, and the `conversationId` comes from the client, not from a login. No expiry: old conversations stay in the table until deleted.
+- **Tools are read-only practice tools** with fake data; there is no confirmation step before a tool runs.
 - **No token or cost metrics.**
 - **Gemini is only exercised manually.** Tests and CI use a stand-in model.
 

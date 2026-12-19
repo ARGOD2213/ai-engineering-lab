@@ -63,6 +63,9 @@ class AiChatApplicationTest {
         assertThat(context.getBean(PromptController.class)).isNotNull();
         assertThat(context.getBean(LeaveController.class)).isNotNull();
         assertThat(context.getBean(MemoryChatController.class)).isNotNull();
+        assertThat(context.getBean(ToolChatController.class)).isNotNull();
+        assertThat(context.getBean(LoanChatController.class)).isNotNull();
+        assertThat(context.getBean(LoanRepository.class).findById("L-1001")).isPresent();
     }
 
     @Test

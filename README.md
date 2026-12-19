@@ -18,7 +18,7 @@ Two runnable Spring Boot services, plus one folder per topic with notes, experim
 | [`04-ai-agents/`](04-ai-agents/) | Tool calling and agent loops | | planned |
 | [`05-mcp/`](05-mcp/) | Model Context Protocol servers and clients | | planned |
 | [`services/ai-engineering-api/`](services/ai-engineering-api/) | Embeddings → pgvector → semantic search, no LLM (Java 21, Spring Boot 4.1, Spring AI 2.0); `rag/` package holds RAG Lesson 0 | `:8080`, needs Docker (pgvector) | done, 53 tests |
-| [`services/ai-chat/`](services/ai-chat/) | Chat with an LLM (Gemini): `ChatClient` (`/chat`), system prompt + template (`/explain`), structured output into a record (`/leave`), chat memory in PostgreSQL (`/memory-chat`) (Java 25, Spring Boot 4.2, Spring AI 2.1) | `:8080`, needs a Gemini key in a git-ignored file and Docker (PostgreSQL) for `/memory-chat` | Day 2-5 done, 19 tests |
+| [`services/ai-chat/`](services/ai-chat/) | Chat with an LLM (Gemini): `ChatClient` (`/chat`), system prompt + template (`/explain`), structured output into a record (`/leave`), chat memory in PostgreSQL (`/memory-chat`), tool calling (`/tool-chat`, `/loan-chat`) (Java 25, Spring Boot 4.2, Spring AI 2.1) | `:8080`, needs a Gemini key in a git-ignored file and Docker (PostgreSQL) for `/memory-chat` | Days 2-5, 8 and 9 built, 33 tests |
 
 ```mermaid
 flowchart LR
@@ -49,18 +49,20 @@ controller -> service -> repository / table, then duplicates, concurrency, trans
 | ai-chat | `GET /explain` | `PromptController.explain` -> `ChatClient` (system prompt + template) -> Gemini | [6.2](services/ai-chat/README.md#62-get-explaintopiclevel) |
 | ai-chat | `GET /leave` | `LeaveController.parse` -> `ChatClient` `.entity(LeaveRequest.class)` -> Gemini | [6.3](services/ai-chat/README.md#63-get-leavetext) |
 | ai-chat | `GET /memory-chat` | `MemoryChatController.chat` -> `ChatClient` + `MessageChatMemoryAdvisor` (history in PostgreSQL) -> Gemini | [6.4](services/ai-chat/README.md#64-get-memory-chatconversationidq) |
+| ai-chat | `GET /tool-chat` | `ToolChatController.chat` -> `ChatClient` `.tools(ServerTools)` -> Gemini asks, Spring AI runs the `@Tool` method | [6.5](services/ai-chat/README.md#65-get-tool-chatq) |
+| ai-chat | `GET /loan-chat` | `LoanChatController.chat` -> `ChatClient` + `LoanTools.getLoanStatus` -> `LoanRepository` (H2) | [6.6](services/ai-chat/README.md#66-get-loan-chatq) |
 
 Concepts explained step by step in the KT documents:
 
 - ai-engineering-api: [embeddings, cosine similarity, pgvector, the dimension check, ingestion, semantic search with top-K and threshold, and the RAG flow with what is built and what is not](services/ai-engineering-api/README.md#4-ai-ideas-step-by-step).
-- ai-chat: [ChatClient, system prompt, prompt templates and `.param`, structured output with `.entity`, chat memory with an advisor and PostgreSQL, 400/502 error handling, and testing with a stand-in model](services/ai-chat/README.md#5-spring-ai-ideas-step-by-step).
+- ai-chat: [ChatClient, system prompt, prompt templates and `.param`, structured output with `.entity`, chat memory with an advisor and PostgreSQL, tool calling with inputs and failures, 400/502 error handling, and testing with a stand-in model](services/ai-chat/README.md#5-spring-ai-ideas-step-by-step).
 
 ## Roadmap
 
 | # | Milestone | Status |
 |---|-----------|--------|
 | 1 | Embeddings → pgvector → semantic search (no LLM) | **done** |
-| 1b | Chat basics with an LLM: ChatClient, system prompts, templates, structured output, chat memory (`services/ai-chat`) | **done** (Day 2-5) |
+| 1b | Chat basics with an LLM: ChatClient, system prompts, templates, structured output, chat memory, tool calling (`services/ai-chat`) | **done** (Days 2-5, 8, 9) |
 | 2 | Same dataset and experiment on Chroma, Qdrant, Redis: "what changes when the vector DB changes?" | planned |
 | 3 | RAG: chunking, retrieval tuning, LLM answer generation with sources | in progress (Lesson 0 done) |
 | 4 | Tool calling and agents | planned |
@@ -130,7 +132,7 @@ cd services/ai-engineering-api
 ./mvnw test -Preal-model   # 4 extra tests against the real ONNX model, incl. the retrieval evaluation (downloads ~90 MB)
 
 cd services/ai-chat
-./mvnw verify              # 19 tests; Gemini is replaced by a stand-in ChatModel; chat memory tests start a throwaway PostgreSQL (needs Docker)
+./mvnw verify              # 33 tests; Gemini is replaced by a stand-in ChatModel; chat memory tests start a throwaway PostgreSQL (needs Docker)
 ```
 
 | Module | Stand-in used in tests | Kinds of tests |
